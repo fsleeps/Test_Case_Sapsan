@@ -1,26 +1,23 @@
-FROM python:3.11-slim
+# Use a more basic approach - try python:3.11 instead of slim
+FROM python:3.11
 
 # Set environment variables
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
-
-# Install system dependencies
-RUN apt-get update && apt-get install -y \
-    build-essential \
-    curl \
-    git \
-    && rm -rf /var/lib/apt/lists/*
+    PYTHONDONTWRITEBYTECODE=1
 
 # Set working directory
 WORKDIR /app
 
-# Copy requirements file
-COPY requirements.txt .
+# Install uv using pip instead of curl
+RUN pip install uv
 
-# Install Python dependencies
-RUN pip install --no-cache-dir -r requirements.txt
+# Copy pyproject.toml, README.md and uv.lock (if exists)
+COPY pyproject.toml ./
+COPY README.md ./
+COPY uv.lock* ./
+
+# Install Python dependencies using uv
+RUN uv sync --frozen --no-dev
 
 # Copy application code
 COPY . .
@@ -32,4 +29,4 @@ RUN mkdir -p data/files data/faiss data/db
 EXPOSE 8000
 
 # Run the application
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

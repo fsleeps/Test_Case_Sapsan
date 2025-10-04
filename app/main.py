@@ -1,7 +1,6 @@
 """
 FastAPI application for Document QA System.
 """
-
 import uuid
 import logging
 import sys
@@ -9,49 +8,142 @@ import platform
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
-
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, UploadFile, File, HTTPException, BackgroundTasks, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-
 from app.config import settings
-from app.api_models import (
+from app.models import (
     FileUploadResponse, QuestionRequest, QuestionResponse, 
     AnswerResponse, ErrorResponse, HealthResponse
 )
 from app.file_handler import FileHandler
 from app.database import DatabaseManager
-from app.rag_pipeline import RAGPipeline, RAGPipelineError
-from app.startup import verify_system_requirements
-
-# Import logging configuration and exceptions
+from app.enhanced_rag_pipeline import EnhancedRAGPipeline
+from app.startup import verify_system_requirements, verify_gpu_setup
 from app.logging_config import setup_logging, get_logger, log_request, log_performance, log_exception
 from app.exceptions import (
-    DocumentQAException, FileHandlingError, InvalidFileFormatError, 
+    DocumentQAException, InvalidFileFormatError, 
     FileTooLargeError, FileCorruptedError, FileNotFoundError,
     DatabaseError, RecordNotFoundError, ModelError, ModelNotInitializedError,
     VectorStoreError, IndexNotFoundError, RAGPipelineError,
     ValidationError, SystemResourceError
 )
 
-# Setup comprehensive logging
-setup_logging()
-logger = get_logger(__name__)
+# Global components
+file_handler: Optional[FileHandler] = None
+db_manager: Optional[DatabaseManager] = None
+rag_pipeline: Optional[EnhancedRAGPipeline] = None
 
-# Initialize FastAPI app
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    Lifespan context manager for FastAPI application.
+    Handles startup and shutdown events.
+    """
+    # Setup comprehensive logging
+    setup_logging()
+    logger = get_logger(__name__)
+    
+    # Startup
+    global file_handler, db_manager, rag_pipeline
+    
+    try:
+        # Log startup banner and system information
+        logger.info("=" * 70)
+        logger.info("🚀 STARTING DOCUMENT QA SYSTEM")
+        logger.info("=" * 70)
+        
+        # Log version and dependency information
+        await log_system_information()
+        
+        # Log configuration
+        await log_configuration_information()
+        
+        # Verify system requirements
+        logger.info("🔍 Verifying system requirements...")
+        if not verify_system_requirements():
+            logger.warning("⚠️  System may not meet recommended requirements")
+        
+        # Verify GPU setup
+        logger.info("🔍 Verifying GPU setup...")
+        gpu_available = verify_gpu_setup()
+        if gpu_available:
+            logger.info("🚀 GPU acceleration enabled")
+        else:
+            logger.warning("⚠️  Running in CPU mode - expect slower performance")
+        
+        # Create necessary directories
+        logger.info("📁 Creating data directories...")
+        await create_data_directories()
+        logger.info("✓ Data directories created successfully")
+        
+        # Initialize database
+        logger.info("🗄️  Initializing database...")
+        db_manager = DatabaseManager()
+        db_manager.initialize_db()
+        logger.info("✓ Database initialized successfully")
+        
+        # Initialize file handler
+        logger.info("📄 Initializing file handler...")
+        file_handler = FileHandler()
+        logger.info("✓ File handler initialized successfully")
+        
+        # Initialize Enhanced RAG pipeline with keyword support
+        logger.info("🔧 Initializing Enhanced RAG pipeline with keyword enhancement...")
+        rag_pipeline = EnhancedRAGPipeline(database_manager=db_manager)
+        logger.info("✓ Enhanced RAG pipeline initialized successfully")
+        
+        # Initialize models (this may take some time)
+        logger.info("🤖 Loading ML models (this may take several minutes)...")
+        logger.info(f"   - Embedding model: {settings.embedding_model}")
+        logger.info(f"   - LLM model: {settings.model_name}")
+        
+        await initialize_models_with_progress()
+        logger.info("✓ ML models loaded successfully")
+        
+        # Log successful startup
+        logger.info("=" * 70)
+        logger.info("🎉 DOCUMENT QA SYSTEM STARTED SUCCESSFULLY!")
+        logger.info(f"📚 API documentation: http://{settings.api_host}:{settings.api_port}/docs")
+        logger.info(f"🔍 Health check: http://{settings.api_host}:{settings.api_port}/health")
+        logger.info("=" * 70)
+        
+    except Exception as e:
+        logger.error("=" * 70)
+        logger.error("❌ STARTUP FAILED!")
+        logger.error(f"Error: {e}")
+        logger.error("=" * 70)
+        logger.error("Startup error details:", exc_info=True)
+        raise
+    
+    yield
+    
+    # Shutdown
+    logger.info("=" * 50)
+    logger.info("Shutting down Document QA System...")
+    logger.info("=" * 50)
+
+
+# Initialize FastAPI app with lifespan
 app = FastAPI(
     title=settings.api_title,
     version=settings.api_version,
     description="RAG-based Document Question Answering System",
     docs_url="/docs",
     redoc_url="/redoc",
-    openapi_url="/openapi.json"
+    openapi_url="/openapi.json",
+    lifespan=lifespan
 )
+
+# Get logger after setup
+logger = get_logger(__name__)
 
 # Add CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Configure appropriately for production
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
@@ -119,11 +211,6 @@ async def log_requests(request, call_next):
         # Re-raise the exception
         raise
 
-# Global components
-file_handler: Optional[FileHandler] = None
-db_manager: Optional[DatabaseManager] = None
-rag_pipeline: Optional[RAGPipeline] = None
-
 
 # Dependency to get components
 def get_file_handler() -> FileHandler:
@@ -140,10 +227,10 @@ def get_db_manager() -> DatabaseManager:
     return db_manager
 
 
-def get_rag_pipeline() -> RAGPipeline:
-    """Get RAGPipeline instance."""
+def get_rag_pipeline() -> EnhancedRAGPipeline:
+    """Get Enhanced RAGPipeline instance."""
     if rag_pipeline is None:
-        raise HTTPException(status_code=503, detail="RAG pipeline not initialized")
+        raise HTTPException(status_code=503, detail="Enhanced RAG pipeline not initialized")
     return rag_pipeline
 
 
@@ -271,11 +358,11 @@ async def process_question_task(question_id: str, file_id: str, question: str):
             log_exception(logger, db_error, f"updating question status to 'processing' for {question_id}")
             # Continue with processing even if status update fails
         
-        # Generate answer using RAG pipeline
-        logger.info(f"Starting RAG pipeline processing: {question_id}")
+        # Generate answer using Enhanced RAG pipeline with keyword enhancement
+        logger.info(f"Starting Enhanced RAG pipeline processing: {question_id}")
         processing_start = datetime.utcnow()
         
-        answer = rag_pipeline.process_question(file_id, question)
+        answer = rag_pipeline.process_question_enhanced(file_id, question)
         
         processing_time = (datetime.utcnow() - processing_start).total_seconds()
         logger.info(f"RAG pipeline processing completed: question_id={question_id}, processing_time={processing_time:.3f}s")
@@ -421,7 +508,6 @@ async def upload_file(
             raise ValidationError("file", str(e), "file validation")
     
     except IOError as e:
-        # Convert IOError to FileCorruptedError
         raise FileCorruptedError(file.filename, str(e))
     
     except Exception as e:
@@ -436,7 +522,7 @@ async def ask_question(
     request: QuestionRequest,
     background_tasks: BackgroundTasks,
     db_manager: DatabaseManager = Depends(get_db_manager),
-    rag_pipeline: RAGPipeline = Depends(get_rag_pipeline)
+    rag_pipeline: EnhancedRAGPipeline = Depends(get_rag_pipeline)
 ):
     """
     Submit a question about an uploaded document.
@@ -645,135 +731,63 @@ async def health_check():
     )
 
 
-# Custom exception handlers
-@app.exception_handler(ValidationError)
-async def validation_error_handler(request, exc: ValidationError):
-    """Handle validation errors."""
-    logger.warning(f"Validation error: {exc}")
-    return JSONResponse(
-        status_code=400,
-        content={"error": "Validation failed", "detail": str(exc)}
-    )
+# Exception status code mapping
+EXCEPTION_STATUS_MAP = {
+    ValidationError: 400,
+    InvalidFileFormatError: 400,
+    FileTooLargeError: 413,  # Payload Too Large
+    FileCorruptedError: 422,  # Unprocessable Entity
+    FileNotFoundError: 404,
+    RecordNotFoundError: 404,
+    DatabaseError: 500,
+    ModelNotInitializedError: 503,  # Service Unavailable
+    ModelError: 503,
+    VectorStoreError: 503,
+    RAGPipelineError: 503,
+    SystemResourceError: 503,
+}
 
-@app.exception_handler(InvalidFileFormatError)
-async def invalid_file_format_handler(request, exc: InvalidFileFormatError):
-    """Handle invalid file format errors."""
-    logger.warning(f"Invalid file format: {exc}")
-    return JSONResponse(
-        status_code=400,
-        content={"error": "Invalid file format", "detail": str(exc)}
-    )
-
-@app.exception_handler(FileTooLargeError)
-async def file_too_large_handler(request, exc: FileTooLargeError):
-    """Handle file too large errors."""
-    logger.warning(f"File too large: {exc}")
-    return JSONResponse(
-        status_code=413,
-        content={"error": "File too large", "detail": str(exc)}
-    )
-
-@app.exception_handler(FileCorruptedError)
-async def file_corrupted_handler(request, exc: FileCorruptedError):
-    """Handle corrupted file errors."""
-    logger.error(f"Corrupted file: {exc}")
-    return JSONResponse(
-        status_code=422,
-        content={"error": "Cannot process file", "detail": str(exc)}
-    )
-
-@app.exception_handler(FileNotFoundError)
-async def file_not_found_handler(request, exc: FileNotFoundError):
-    """Handle file not found errors."""
-    logger.warning(f"File not found: {exc}")
-    return JSONResponse(
-        status_code=404,
-        content={"error": "File not found", "detail": str(exc)}
-    )
-
-@app.exception_handler(RecordNotFoundError)
-async def record_not_found_handler(request, exc: RecordNotFoundError):
-    """Handle database record not found errors."""
-    logger.warning(f"Record not found: {exc}")
-    return JSONResponse(
-        status_code=404,
-        content={"error": "Record not found", "detail": str(exc)}
-    )
-
-@app.exception_handler(DatabaseError)
-async def database_error_handler(request, exc: DatabaseError):
-    """Handle database errors."""
-    logger.error(f"Database error: {exc}")
-    return JSONResponse(
-        status_code=500,
-        content={"error": "Database error", "detail": "A database error occurred"}
-    )
-
-@app.exception_handler(ModelNotInitializedError)
-async def model_not_initialized_handler(request, exc: ModelNotInitializedError):
-    """Handle model not initialized errors."""
-    logger.error(f"Model not initialized: {exc}")
-    return JSONResponse(
-        status_code=503,
-        content={"error": "Service unavailable", "detail": str(exc)}
-    )
-
-@app.exception_handler(ModelError)
-async def model_error_handler(request, exc: ModelError):
-    """Handle ML model errors."""
-    logger.error(f"Model error: {exc}")
-    return JSONResponse(
-        status_code=503,
-        content={"error": "Model error", "detail": "A model processing error occurred"}
-    )
-
-@app.exception_handler(VectorStoreError)
-async def vector_store_error_handler(request, exc: VectorStoreError):
-    """Handle vector store errors."""
-    logger.error(f"Vector store error: {exc}")
-    return JSONResponse(
-        status_code=503,
-        content={"error": "Vector store error", "detail": "A vector search error occurred"}
-    )
-
-@app.exception_handler(RAGPipelineError)
-async def rag_pipeline_error_handler(request, exc: RAGPipelineError):
-    """Handle RAG pipeline errors."""
-    logger.error(f"RAG pipeline error: {exc}")
-    return JSONResponse(
-        status_code=503,
-        content={"error": "Service temporarily unavailable", "detail": str(exc)}
-    )
-
-@app.exception_handler(SystemResourceError)
-async def system_resource_error_handler(request, exc: SystemResourceError):
-    """Handle system resource errors."""
-    logger.error(f"System resource error: {exc}")
-    return JSONResponse(
-        status_code=503,
-        content={"error": "Insufficient system resources", "detail": str(exc)}
-    )
+# Exception logging level mapping
+EXCEPTION_LOG_LEVEL = {
+    ValidationError: "warning",
+    InvalidFileFormatError: "warning", 
+    FileTooLargeError: "warning",
+    FileCorruptedError: "error",
+    FileNotFoundError: "warning",
+    RecordNotFoundError: "warning",
+    DatabaseError: "error",
+    ModelNotInitializedError: "error",
+    ModelError: "error",
+    VectorStoreError: "error",
+    RAGPipelineError: "error",
+    SystemResourceError: "error",
+}
 
 @app.exception_handler(DocumentQAException)
-async def document_qa_error_handler(request, exc: DocumentQAException):
-    """Handle general Document QA system errors."""
-    logger.error(f"Document QA error: {exc}")
+async def handle_custom_exceptions(request, exc: DocumentQAException):
+    """Handle all custom DocumentQA exceptions with appropriate status codes."""
+    exc_type = type(exc)
+    status_code = EXCEPTION_STATUS_MAP.get(exc_type, 500)
+    log_level = EXCEPTION_LOG_LEVEL.get(exc_type, "error")
+    
+    # Log with appropriate level
+    log_msg = f"{exc_type.__name__}: {exc}"
+    if log_level == "warning":
+        logger.warning(log_msg)
+    else:
+        logger.error(log_msg)
+    
+    # Return structured error response
     return JSONResponse(
-        status_code=500,
-        content={"error": "System error", "detail": str(exc)}
+        status_code=status_code,
+        content={
+            "error": exc.message if hasattr(exc, 'message') else str(exc),
+            "detail": exc.details if hasattr(exc, 'details') else None
+        }
     )
 
-# Standard exception handlers
-@app.exception_handler(ValueError)
-async def value_error_handler(request, exc):
-    """Handle ValueError exceptions."""
-    logger.warning(f"ValueError: {exc}")
-    return JSONResponse(
-        status_code=400,
-        content={"error": "Invalid input", "detail": str(exc)}
-    )
 
-# Global exception handler (catch-all)
+# Global exception handler
 @app.exception_handler(Exception)
 async def global_exception_handler(request, exc):
     """Global exception handler for unhandled errors."""
@@ -782,88 +796,6 @@ async def global_exception_handler(request, exc):
         status_code=500,
         content={"error": "Internal server error", "detail": "An unexpected error occurred"}
     )
-
-
-# Startup event
-@app.on_event("startup")
-async def startup_event():
-    """
-    Initialize application components on startup.
-    
-    This function performs the complete system initialization:
-    1. Logs system and configuration information
-    2. Creates necessary data directories
-    3. Initializes database and creates tables
-    4. Initializes file handler
-    5. Initializes RAG pipeline
-    6. Loads ML models (Embedding and LLM)
-    7. Logs startup completion status
-    
-    Requirements: 5.1, 6.3, 9.5, 10.5
-    """
-    global file_handler, db_manager, rag_pipeline
-    
-    try:
-        # Log startup banner and system information
-        logger.info("=" * 70)
-        logger.info("🚀 STARTING DOCUMENT QA SYSTEM")
-        logger.info("=" * 70)
-        
-        # Log version and dependency information
-        await log_system_information()
-        
-        # Log configuration
-        await log_configuration_information()
-        
-        # Verify system requirements
-        logger.info("🔍 Verifying system requirements...")
-        if not verify_system_requirements():
-            logger.warning("⚠️  System may not meet recommended requirements")
-        
-        # Create necessary directories
-        logger.info("📁 Creating data directories...")
-        await create_data_directories()
-        logger.info("✓ Data directories created successfully")
-        
-        # Initialize database
-        logger.info("🗄️  Initializing database...")
-        db_manager = DatabaseManager()
-        db_manager.initialize_db()
-        logger.info("✓ Database initialized successfully")
-        
-        # Initialize file handler
-        logger.info("📄 Initializing file handler...")
-        file_handler = FileHandler()
-        logger.info("✓ File handler initialized successfully")
-        
-        # Initialize RAG pipeline
-        logger.info("🔧 Initializing RAG pipeline...")
-        rag_pipeline = RAGPipeline(database_manager=db_manager)
-        logger.info("✓ RAG pipeline initialized successfully")
-        
-        # Initialize models (this may take some time)
-        logger.info("🤖 Loading ML models (this may take several minutes)...")
-        logger.info(f"   - Embedding model: {settings.embedding_model}")
-        logger.info(f"   - LLM model: {settings.model_name}")
-        
-        await initialize_models_with_progress()
-        logger.info("✓ ML models loaded successfully")
-        
-        # Log successful startup
-        logger.info("=" * 70)
-        logger.info("🎉 DOCUMENT QA SYSTEM STARTED SUCCESSFULLY!")
-        logger.info(f"📚 API documentation: http://{settings.api_host}:{settings.api_port}/docs")
-        logger.info(f"🔍 Health check: http://{settings.api_host}:{settings.api_port}/health")
-        logger.info("=" * 70)
-        
-    except Exception as e:
-        logger.error("=" * 70)
-        logger.error("❌ STARTUP FAILED!")
-        logger.error(f"Error: {e}")
-        logger.error("=" * 70)
-        logger.error("Startup error details:", exc_info=True)
-        raise
-
 
 async def log_system_information():
     """Log system and dependency version information."""
@@ -933,10 +865,3 @@ async def initialize_models_with_progress():
         raise
 
 
-# Shutdown event
-@app.on_event("shutdown")
-async def shutdown_event():
-    """Cleanup on application shutdown."""
-    logger.info("=" * 50)
-    logger.info("Shutting down Document QA System...")
-    logger.info("=" * 50)

@@ -4,9 +4,6 @@ __pycache__/
 *$py.class
 *.so
 .Python
-env/
-venv/
-ENV/
 build/
 develop-eggs/
 dist/
@@ -24,9 +21,14 @@ wheels/
 *.egg
 
 # Virtual environments
-.venv/
+.env
+.venv
+env/
 venv/
 ENV/
+env.bak/
+venv.bak/
+.uv/
 
 # IDE
 .vscode/
@@ -34,36 +36,45 @@ ENV/
 *.swp
 *.swo
 *~
+
+# OS
 .DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
 
-# Testing
-.pytest_cache/
-.coverage
-htmlcov/
-.tox/
+# Logs
+*.log
+logs/
 
-# Data directories (will be mounted as volumes)
+# Data directories (will be created in container)
 data/
-models/
 
 # Git
 .git/
 .gitignore
 
-# Docker
-Dockerfile
-docker-compose.yml
-.dockerignore
-
 # Documentation
-*.md
 docs/
 
-# Environment files
-.env
-.env.local
-.env.*.local
+# CI/CD
+.github/
 
-# Logs
-*.log
-logs/
+# Kiro IDE
+.kiro/
+
+# Test files
+tests/
+*_test.py
+test_*.py
+
+# Coverage
+.coverage
+htmlcov/
+
+# Temporary files
+*.tmp
+*.temp

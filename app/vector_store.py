@@ -2,16 +2,11 @@
 Vector Store implementation using FAISS for efficient similarity search.
 Manages document embeddings and metadata for RAG pipeline.
 """
-
 import json
 import logging
-import pickle
-from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
-
+from typing import Dict, List, Tuple
 import faiss
 import numpy as np
-
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -60,7 +55,27 @@ class VectorStore:
         self._indexes: Dict[str, faiss.Index] = {}
         self._metadata: Dict[str, List[DocumentChunk]] = {}
         
-        logger.info(f"VectorStore initialized with directory: {self.faiss_dir}")
+        # Check GPU availability for FAISS
+        self.use_gpu = False
+        self.gpu_resource = None
+        
+        try:
+            import torch
+            # Only try GPU if we have CUDA and the GPU version of FAISS
+            if torch.cuda.is_available():
+                try:
+                    # Try to import GPU-specific FAISS functions
+                    from faiss import StandardGpuResources, index_cpu_to_gpu
+                    self.gpu_resource = StandardGpuResources()
+                    self.use_gpu = True
+                except (ImportError, AttributeError):
+                    pass
+                except Exception as e:
+                    logger.warning(f"Failed to initialize FAISS GPU: {e}")
+        except ImportError:
+            pass
+        except Exception as e:
+            logger.warning(f"Error checking GPU availability: {e}")
     
     def create_index(self, file_id: str, embeddings: np.ndarray, chunks: List[str]) -> None:
         """
@@ -82,14 +97,25 @@ class VectorStore:
             raise ValueError("Cannot create index with empty embeddings")
         
         try:
-            logger.info(f"Creating FAISS index for file {file_id} with {len(embeddings)} chunks")
-            
             # Ensure embeddings are float32 and contiguous (required by FAISS)
             embeddings = np.ascontiguousarray(embeddings.astype(np.float32))
             
             # Create FAISS index (using IndexFlatIP for cosine similarity)
             dimension = embeddings.shape[1]
-            index = faiss.IndexFlatIP(dimension)
+            
+            if self.use_gpu and self.gpu_resource:
+                try:
+                    # Create GPU index
+                    from faiss import index_cpu_to_gpu
+                    cpu_index = faiss.IndexFlatIP(dimension)
+                    index = index_cpu_to_gpu(self.gpu_resource, 0, cpu_index)
+                except Exception as e:
+                    logger.warning(f"Failed to create GPU index, falling back to CPU: {e}")
+                    index = faiss.IndexFlatIP(dimension)
+                    self.use_gpu = False
+            else:
+                # Create CPU index
+                index = faiss.IndexFlatIP(dimension)
             
             # Normalize embeddings for cosine similarity
             faiss.normalize_L2(embeddings)
@@ -109,8 +135,6 @@ class VectorStore:
             
             # Save to disk
             self.save_index(file_id)
-            
-            logger.info(f"Successfully created and saved FAISS index for file {file_id}")
             
         except Exception as e:
             logger.error(f"Failed to create FAISS index for file {file_id}: {e}")
@@ -152,13 +176,12 @@ class VectorStore:
             scores, indices = index.search(query_embedding, min(top_k, index.ntotal))
             
             # Extract results
-            results = []
-            for score, idx in zip(scores[0], indices[0]):
-                if idx != -1:  # Valid result
-                    chunk = metadata[idx]
-                    results.append((chunk.text, float(score)))
+            results = [
+                (metadata[idx].text, float(score))
+                for score, idx in zip(scores[0], indices[0])
+                if idx != -1  # Valid result
+            ]
             
-            logger.debug(f"Found {len(results)} similar chunks for file {file_id}")
             return results
             
         except FileNotFoundError:
@@ -185,15 +208,19 @@ class VectorStore:
             index_path = self.faiss_dir / f"{file_id}.index"
             metadata_path = self.faiss_dir / f"{file_id}.metadata"
             
+            # Convert GPU index to CPU for saving if necessary
+            index_to_save = self._indexes[file_id]
+            if self.use_gpu and hasattr(index_to_save, 'index'):
+                # This is a GPU index, convert to CPU for saving
+                index_to_save = faiss.index_gpu_to_cpu(index_to_save)
+            
             # Save FAISS index
-            faiss.write_index(self._indexes[file_id], str(index_path))
+            faiss.write_index(index_to_save, str(index_path))
             
             # Save metadata as JSON
             metadata_dict = [chunk.to_dict() for chunk in self._metadata[file_id]]
             with open(metadata_path, 'w', encoding='utf-8') as f:
                 json.dump(metadata_dict, f, ensure_ascii=False, indent=2)
-            
-            logger.debug(f"Saved index and metadata for file {file_id}")
             
         except Exception as e:
             logger.error(f"Failed to save index for file {file_id}: {e}")
@@ -221,7 +248,13 @@ class VectorStore:
         
         try:
             # Load FAISS index
-            index = faiss.read_index(str(index_path))
+            cpu_index = faiss.read_index(str(index_path))
+            
+            # Convert to GPU if available
+            if self.use_gpu and self.gpu_resource:
+                index = faiss.index_cpu_to_gpu(self.gpu_resource, 0, cpu_index)
+            else:
+                index = cpu_index
             
             # Load metadata
             with open(metadata_path, 'r', encoding='utf-8') as f:
@@ -232,8 +265,6 @@ class VectorStore:
             # Cache loaded data
             self._indexes[file_id] = index
             self._metadata[file_id] = metadata
-            
-            logger.debug(f"Loaded index and metadata for file {file_id}")
             
         except Exception as e:
             logger.error(f"Failed to load index for file {file_id}: {e}")
@@ -253,33 +284,6 @@ class VectorStore:
         metadata_path = self.faiss_dir / f"{file_id}.metadata"
         return index_path.exists() and metadata_path.exists()
     
-    def delete_index(self, file_id: str) -> None:
-        """
-        Delete FAISS index and metadata for given file_id.
-        
-        Args:
-            file_id: File identifier
-        """
-        try:
-            # Remove from cache
-            self._indexes.pop(file_id, None)
-            self._metadata.pop(file_id, None)
-            
-            # Remove files
-            index_path = self.faiss_dir / f"{file_id}.index"
-            metadata_path = self.faiss_dir / f"{file_id}.metadata"
-            
-            if index_path.exists():
-                index_path.unlink()
-            
-            if metadata_path.exists():
-                metadata_path.unlink()
-            
-            logger.info(f"Deleted index for file {file_id}")
-            
-        except Exception as e:
-            logger.error(f"Failed to delete index for file {file_id}: {e}")
-            raise RuntimeError(f"Index deletion failed: {e}") from e
     
     def get_chunk_count(self, file_id: str) -> int:
         """
@@ -300,23 +304,3 @@ class VectorStore:
             self.load_index(file_id)
         
         return len(self._metadata[file_id])
-    
-    def get_all_chunks(self, file_id: str) -> List[DocumentChunk]:
-        """
-        Get all chunks for given file_id.
-        
-        Args:
-            file_id: File identifier
-            
-        Returns:
-            List of DocumentChunk objects
-            
-        Raises:
-            FileNotFoundError: If index doesn't exist
-        """
-        if file_id not in self._metadata:
-            if not self.index_exists(file_id):
-                raise FileNotFoundError(f"Index not found for file {file_id}")
-            self.load_index(file_id)
-        
-        return self._metadata[file_id].copy()

@@ -4,14 +4,11 @@ Comprehensive logging configuration for the Document QA System.
 This module provides centralized logging setup with different levels,
 formatters, and handlers for various components of the system.
 """
-
 import logging
 import logging.handlers
 import sys
 from pathlib import Path
 from typing import Optional
-from datetime import datetime
-
 from app.config import settings
 
 
@@ -79,9 +76,16 @@ def setup_logging(
     # Determine log level
     numeric_level = getattr(logging, log_level.upper(), logging.INFO)
     
-    # Clear any existing handlers
+    # Clear any existing handlers to prevent duplication
     root_logger = logging.getLogger()
-    root_logger.handlers.clear()
+    if root_logger.handlers:
+        root_logger.handlers.clear()
+    
+    # Also clear handlers from any existing app loggers
+    for name in list(logging.Logger.manager.loggerDict.keys()):
+        if name.startswith('app.'):
+            logger = logging.getLogger(name)
+            logger.handlers.clear()
     
     # Configure formatters
     detailed_format = (

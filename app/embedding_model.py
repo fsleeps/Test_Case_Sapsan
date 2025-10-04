@@ -1,10 +1,10 @@
 """
 Embedding Model module for creating text embeddings using sentence-transformers.
 """
-
 import logging
 import numpy as np
-from typing import Union, List
+import torch
+from typing import List
 from sentence_transformers import SentenceTransformer
 from app.config import settings
 
@@ -22,7 +22,6 @@ class EmbeddingModel:
     """
     
     def __init__(self):
-        """Initialize the EmbeddingModel."""
         self.model = None
         self.model_name = settings.embedding_model
         self.is_initialized = False
@@ -37,13 +36,23 @@ class EmbeddingModel:
         try:
             logger.info(f"Initializing embedding model: {self.model_name}")
             
-            # Load the sentence-transformers model
-            self.model = SentenceTransformer(self.model_name)
+            # Determine device for embeddings
+            if torch.cuda.is_available():
+                device = "cuda"
+                gpu_name = torch.cuda.get_device_name(0)
+                logger.info(f"🚀 Using GPU for embeddings: {gpu_name}")
+            else:
+                device = "cpu"
+                logger.warning("⚠️  Using CPU for embeddings (slower)")
+            
+            # Load the sentence-transformers model with device specification
+            self.model = SentenceTransformer(self.model_name, device=device)
             
             # Log model information
-            logger.info(f"Successfully loaded embedding model: {self.model_name}")
-            logger.info(f"Model max sequence length: {self.model.max_seq_length}")
-            logger.info(f"Model embedding dimension: {self.model.get_sentence_embedding_dimension()}")
+            logger.info(f"✓ Successfully loaded embedding model: {self.model_name}")
+            logger.info(f"   Device: {device}")
+            logger.info(f"   Max sequence length: {self.model.max_seq_length}")
+            logger.info(f"   Embedding dimension: {self.model.get_sentence_embedding_dimension()}")
             
             self.is_initialized = True
             
@@ -51,7 +60,7 @@ class EmbeddingModel:
             logger.error(f"Failed to initialize embedding model {self.model_name}: {str(e)}")
             raise Exception(f"Failed to load embedding model: {str(e)}")
     
-    def encode(self, texts: Union[str, List[str]], batch_size: int = 32) -> np.ndarray:
+    def encode(self, texts: str | List[str], batch_size: int = 32) -> np.ndarray:
         """
         Create embeddings for text(s).
         
@@ -110,18 +119,3 @@ class EmbeddingModel:
             raise RuntimeError("Model not initialized. Call initialize_model() first.")
         
         return self.model.get_sentence_embedding_dimension()
-    
-    def get_max_sequence_length(self) -> int:
-        """
-        Get the maximum sequence length supported by the model.
-        
-        Returns:
-            int: Maximum sequence length in tokens
-            
-        Raises:
-            RuntimeError: If model is not initialized
-        """
-        if not self.is_initialized or self.model is None:
-            raise RuntimeError("Model not initialized. Call initialize_model() first.")
-        
-        return self.model.max_seq_length

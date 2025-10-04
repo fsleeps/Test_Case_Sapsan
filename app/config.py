@@ -10,13 +10,13 @@ class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
     
     # Model settings
-    model_name: str = "Qwen/Qwen2.5-7B-Instruct-AWQ"
-    embedding_model: str = "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
+    model_name: str = "Qwen/Qwen3-0.6B"
+    embedding_model: str = "Qwen/Qwen3-Embedding-0.6B"
     
     # RAG settings
     chunk_size: int = 500
     chunk_overlap: int = 50
-    top_k: int = 3
+    top_k: int = 5
     
     # File settings
     max_file_size: int = 10 * 1024 * 1024  # 10 MB

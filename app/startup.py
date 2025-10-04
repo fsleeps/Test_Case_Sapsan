@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Dict, Any
 
 from app.logging_config import get_logger, log_exception
-from app.exceptions import SystemResourceError, ConfigurationError
+# Removed unused exception imports
 
 logger = get_logger(__name__)
 
@@ -23,8 +23,6 @@ def get_system_information() -> Dict[str, Any]:
     Returns:
         Dictionary containing system and dependency information
     """
-    logger.debug("Gathering system information...")
-    
     system_info = {
         "python_version": sys.version,
         "platform": platform.platform(),
@@ -51,7 +49,6 @@ def get_system_information() -> Dict[str, Any]:
             module = __import__(module_name)
             version = getattr(module, "__version__", "unknown")
             system_info["dependencies"][name] = version
-            logger.debug(f"Dependency {name}: {version}")
         except ImportError as e:
             logger.warning(f"Could not import {module_name}: {e}")
             system_info["dependencies"][name] = "not installed"
@@ -63,12 +60,10 @@ def get_system_information() -> Dict[str, Any]:
     try:
         import torch
         system_info["cuda_available"] = torch.cuda.is_available()
-        logger.debug(f"CUDA available: {system_info['cuda_available']}")
         
         # Get GPU information if available
         if torch.cuda.is_available():
             device_count = torch.cuda.device_count()
-            logger.debug(f"CUDA devices found: {device_count}")
             
             for i in range(device_count):
                 try:
@@ -78,40 +73,19 @@ def get_system_information() -> Dict[str, Any]:
                         "memory_gb": torch.cuda.get_device_properties(i).total_memory / 1024**3
                     }
                     system_info["cuda_devices"].append(gpu_info)
-                    logger.debug(f"GPU {i}: {gpu_info['name']} ({gpu_info['memory_gb']:.1f} GB)")
                 except Exception as e:
                     log_exception(logger, e, f"getting info for GPU {i}")
                     
     except ImportError:
-        logger.debug("PyTorch not available - CUDA check skipped")
+        pass
     except Exception as e:
         log_exception(logger, e, "checking CUDA availability")
-    
-    logger.debug("System information gathering completed")
     return system_info
 
 
 def log_system_information():
     """Log comprehensive system and dependency information."""
-    info = get_system_information()
-    
-    logger.info("📋 System Information:")
-    logger.info(f"   - Python version: {info['python_version']}")
-    logger.info(f"   - Platform: {info['platform']}")
-    logger.info(f"   - Architecture: {info['architecture']}")
-    
-    if info["dependencies"]:
-        logger.info("📦 Dependency Versions:")
-        for name, version in info["dependencies"].items():
-            logger.info(f"   - {name.title()}: {version}")
-    
-    # Log GPU availability
-    if info["cuda_available"]:
-        logger.info(f"   - CUDA available: Yes (devices: {len(info['cuda_devices'])})")
-        for gpu in info["cuda_devices"]:
-            logger.info(f"     - GPU {gpu['id']}: {gpu['name']} ({gpu['memory_gb']:.1f} GB)")
-    else:
-        logger.info("   - CUDA available: No (CPU-only mode)")
+    # System information gathering removed - only log warnings/errors
 
 
 def log_configuration_information(settings):
@@ -121,27 +95,7 @@ def log_configuration_information(settings):
     Args:
         settings: Application settings object
     """
-    logger.info("⚙️  Configuration:")
-    logger.info(f"   - API Title: {settings.api_title}")
-    logger.info(f"   - API Version: {settings.api_version}")
-    logger.info(f"   - Host: {settings.api_host}")
-    logger.info(f"   - Port: {settings.api_port}")
-    logger.info(f"   - Log Level: {settings.log_level}")
-    
-    logger.info("📁 Storage Configuration:")
-    logger.info(f"   - Upload directory: {settings.upload_path}")
-    logger.info(f"   - FAISS index directory: {settings.faiss_path}")
-    logger.info(f"   - Database path: {settings.db_path}")
-    logger.info(f"   - Max file size: {settings.max_file_size / 1024 / 1024:.1f} MB")
-    
-    logger.info("🔧 RAG Configuration:")
-    logger.info(f"   - Chunk size: {settings.chunk_size}")
-    logger.info(f"   - Chunk overlap: {settings.chunk_overlap}")
-    logger.info(f"   - Top-K results: {settings.top_k}")
-    
-    logger.info("🤖 Model Configuration:")
-    logger.info(f"   - LLM Model: {settings.model_name}")
-    logger.info(f"   - Embedding Model: {settings.embedding_model}")
+    # Configuration logging removed - only log warnings/errors
 
 
 def create_data_directories(settings) -> bool:
@@ -165,31 +119,80 @@ def create_data_directories(settings) -> bool:
     
     for dir_path, description in directories:
         try:
-            logger.debug(f"Creating directory: {dir_path}")
             dir_path.mkdir(parents=True, exist_ok=True)
-            logger.info(f"   ✓ {description}: {dir_path}")
             
             # Verify directory is writable
             test_file = dir_path / ".write_test"
             try:
                 test_file.touch()
                 test_file.unlink()
-                logger.debug(f"Directory write test passed: {dir_path}")
             except Exception as e:
-                logger.warning(f"   ⚠️  Directory {dir_path} may not be writable: {e}")
-                # Don't fail completely for write test failures
+                logger.warning(f"Directory {dir_path} may not be writable: {e}")
                 
         except PermissionError as e:
-            logger.error(f"   ❌ Permission denied creating {description} at {dir_path}: {e}")
+            logger.error(f"Permission denied creating {description} at {dir_path}: {e}")
             success = False
         except OSError as e:
-            logger.error(f"   ❌ OS error creating {description} at {dir_path}: {e}")
+            logger.error(f"OS error creating {description} at {dir_path}: {e}")
             success = False
         except Exception as e:
             log_exception(logger, e, f"creating {description} at {dir_path}")
             success = False
     
     return success
+
+
+def verify_gpu_setup() -> bool:
+    """
+    Verify GPU setup and configuration.
+    
+    Returns:
+        True if GPU is properly configured, False otherwise
+    """
+    gpu_available = False
+    
+    try:
+        import torch
+        
+        if torch.cuda.is_available():
+            gpu_count = torch.cuda.device_count()
+            
+            for i in range(gpu_count):
+                gpu_memory = torch.cuda.get_device_properties(i).total_memory / 1024**3
+                
+                if gpu_memory < 6:
+                    logger.warning(f"GPU {i} has limited memory ({gpu_memory:.1f}GB) - consider using smaller models")
+            
+            gpu_available = True
+            
+            # Test GPU memory allocation
+            try:
+                test_tensor = torch.randn(1000, 1000).cuda()
+                del test_tensor
+                torch.cuda.empty_cache()
+            except Exception as e:
+                logger.warning(f"GPU memory test failed: {e}")
+                
+        else:
+            logger.warning("CUDA not available - using CPU mode")
+            
+    except ImportError:
+        logger.warning("PyTorch not available - cannot check GPU")
+    except Exception as e:
+        logger.error(f"GPU check failed: {e}")
+    
+    # Check FAISS GPU support
+    try:
+        import faiss
+        if hasattr(faiss, 'StandardGpuResources') and gpu_available:
+            try:
+                gpu_res = faiss.StandardGpuResources()
+            except Exception as e:
+                logger.warning(f"FAISS GPU initialization failed: {e}")
+    except ImportError:
+        logger.warning("FAISS not available")
+    
+    return gpu_available
 
 
 def verify_system_requirements() -> bool:
@@ -199,17 +202,13 @@ def verify_system_requirements() -> bool:
     Returns:
         True if system meets requirements, False otherwise
     """
-    logger.info("🔍 Verifying system requirements...")
-    
     requirements_met = True
     
     # Check Python version (minimum 3.8)
     python_version = sys.version_info
     if python_version < (3, 8):
-        logger.error(f"   ❌ Python 3.8+ required, found {python_version.major}.{python_version.minor}")
+        logger.error(f"Python 3.8+ required, found {python_version.major}.{python_version.minor}")
         requirements_met = False
-    else:
-        logger.info(f"   ✓ Python version: {python_version.major}.{python_version.minor}.{python_version.micro}")
     
     # Check available memory (basic check)
     try:
@@ -218,17 +217,11 @@ def verify_system_requirements() -> bool:
         memory_gb = memory_info.total / 1024**3
         available_gb = memory_info.available / 1024**3
         
-        logger.debug(f"Memory info: total={memory_gb:.1f}GB, available={available_gb:.1f}GB")
-        
         if memory_gb < 8:
-            logger.warning(f"   ⚠️  Low total memory: {memory_gb:.1f} GB (recommended: 16+ GB)")
-        else:
-            logger.info(f"   ✓ Total memory: {memory_gb:.1f} GB")
+            logger.warning(f"Low total memory: {memory_gb:.1f} GB (recommended: 16+ GB)")
             
         if available_gb < 4:
-            logger.warning(f"   ⚠️  Low available memory: {available_gb:.1f} GB")
-        else:
-            logger.info(f"   ✓ Available memory: {available_gb:.1f} GB")
+            logger.warning(f"Low available memory: {available_gb:.1f} GB")
             
     except ImportError:
         logger.info("   - Memory check skipped (psutil not available)")
@@ -252,25 +245,21 @@ def verify_system_requirements() -> bool:
             
     except Exception as e:
         log_exception(logger, e, "checking disk space")
-        logger.info("   - Disk space check failed")
     
     # Check critical dependencies
     critical_deps = ["fastapi", "transformers", "torch", "sqlalchemy"]
     for dep in critical_deps:
         try:
             __import__(dep)
-            logger.debug(f"Critical dependency {dep}: OK")
         except ImportError:
-            logger.error(f"   ❌ Critical dependency missing: {dep}")
+            logger.error(f"Critical dependency missing: {dep}")
             requirements_met = False
         except Exception as e:
             log_exception(logger, e, f"checking dependency {dep}")
-            logger.warning(f"   ⚠️  Error checking dependency {dep}")
+            logger.warning(f"Error checking dependency {dep}")
     
-    if requirements_met:
-        logger.info("   ✓ All system requirements met")
-    else:
-        logger.error("   ❌ Some system requirements not met")
+    if not requirements_met:
+        logger.error("Some system requirements not met")
     
     return requirements_met
 
@@ -286,10 +275,6 @@ def initialize_system(settings) -> bool:
         True if initialization successful, False otherwise
     """
     try:
-        logger.info("=" * 70)
-        logger.info("🚀 INITIALIZING DOCUMENT QA SYSTEM")
-        logger.info("=" * 70)
-        
         # Log system information
         log_system_information()
         
@@ -298,26 +283,23 @@ def initialize_system(settings) -> bool:
         
         # Verify system requirements
         if not verify_system_requirements():
-            logger.warning("⚠️  System may not meet recommended requirements")
+            logger.warning("System may not meet recommended requirements")
+        
+        # Verify GPU setup
+        gpu_available = verify_gpu_setup()
+        if not gpu_available:
+            logger.warning("Running in CPU mode - expect slower performance")
         
         # Create directories
-        logger.info("📁 Creating data directories...")
         if not create_data_directories(settings):
-            logger.error("❌ Failed to create required directories")
+            logger.error("Failed to create required directories")
             return False
-        logger.info("✓ Data directories created successfully")
-        
-        logger.info("=" * 70)
-        logger.info("✅ SYSTEM INITIALIZATION COMPLETED")
-        logger.info("=" * 70)
         
         return True
         
     except Exception as e:
-        logger.error("=" * 70)
-        logger.error("❌ SYSTEM INITIALIZATION FAILED!")
+        logger.error("System initialization failed!")
         logger.error(f"Error: {e}")
-        logger.error("=" * 70)
         logger.error("Initialization error details:", exc_info=True)
         return False
 

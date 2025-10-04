@@ -1,7 +1,6 @@
 """
 LLM Manager for handling Qwen model initialization and text generation.
 """
-
 import logging
 from typing import List, Optional
 import torch
@@ -13,17 +12,16 @@ logger = logging.getLogger(__name__)
 
 class LLMManager:
     """
-    Manages the Qwen LLM model for generating answers based on document context.
+    Manages the LLM model for generating answers based on document context.
     
     This class handles:
-    - Loading the Qwen/Qwen2.5-7B-Instruct-AWQ model with AWQ quantization
+    - Loading LLM model
     - Creating prompts with context in Russian
     - Generating answers with optimal parameters
     - Error handling during model operations
     """
     
     def __init__(self):
-        """Initialize LLM Manager."""
         self.model = None
         self.tokenizer = None
         self.device = None
@@ -32,10 +30,7 @@ class LLMManager:
     
     def initialize_model(self) -> None:
         """
-        Load the Qwen model through Hugging Face Transformers.
-        
-        Loads the model with AWQ quantization support and configures
-        optimal generation parameters for Russian language responses.
+        Load the LLM model through Hugging Face Transformers.
         
         Raises:
             Exception: If model loading fails
@@ -43,13 +38,27 @@ class LLMManager:
         try:
             logger.info(f"Loading LLM model: {settings.model_name}")
             
-            # Determine device
+            # Determine device with detailed GPU information
             if torch.cuda.is_available():
                 self.device = "cuda"
-                logger.info("Using GPU for LLM inference")
+                gpu_count = torch.cuda.device_count()
+                current_device = torch.cuda.current_device()
+                gpu_name = torch.cuda.get_device_name(current_device)
+                gpu_memory = torch.cuda.get_device_properties(current_device).total_memory / 1024**3
+                
+                logger.info(f"🚀 GPU DETECTED - Using GPU for LLM inference")
+                logger.info(f"   Device: {gpu_name}")
+                logger.info(f"   Memory: {gpu_memory:.1f}GB")
+                logger.info(f"   CUDA Version: {torch.version.cuda}")
+                logger.info(f"   Available GPUs: {gpu_count}")
+                
+                # Set memory fraction to avoid OOM
+                torch.cuda.set_per_process_memory_fraction(0.9)
             else:
                 self.device = "cpu"
-                logger.warning("GPU not available, using CPU for LLM inference")
+                logger.warning("⚠️  GPU NOT AVAILABLE - Falling back to CPU")
+                logger.warning("   This will be significantly slower for inference")
+                logger.info("   To enable GPU: Install CUDA-enabled PyTorch")
             
             # Load tokenizer
             logger.info("Loading tokenizer...")
@@ -63,16 +72,26 @@ class LLMManager:
             if self.tokenizer.pad_token is None:
                 self.tokenizer.pad_token = self.tokenizer.eos_token
             
-            # Load model with AWQ quantization support
-            logger.info("Loading model with AWQ quantization...")
-            self.model = AutoModelForCausalLM.from_pretrained(
-                settings.model_name,
-                torch_dtype=torch.float16 if self.device == "cuda" else torch.float32,
-                device_map="auto" if self.device == "cuda" else None,
-                trust_remote_code=True,
-                low_cpu_mem_usage=True,
-                # AWQ quantization is handled automatically by the model name
-            )
+            # Load LLM model 
+            logger.info("Loading the LLM model...")
+            
+            if self.device == "cuda":
+                # GPU loading with device_map
+                self.model = AutoModelForCausalLM.from_pretrained(
+                    settings.model_name,
+                    dtype=torch.float16,
+                    device_map="auto",
+                    trust_remote_code=True,
+                    low_cpu_mem_usage=True,
+                )
+            else:
+                # CPU loading without device_map
+                self.model = AutoModelForCausalLM.from_pretrained(
+                    settings.model_name,
+                    dtype=torch.float32,
+                    trust_remote_code=True,
+                    low_cpu_mem_usage=True,
+                )
             
             if self.device == "cpu":
                 self.model = self.model.to(self.device)
@@ -111,12 +130,11 @@ class LLMManager:
         # Join context chunks
         context_text = "\n\n".join(context) if context else "Контекст не найден."
         
-        # Create Russian language prompt
         prompt = f"""<|im_start|>system
 Ты - полезный ассистент, который отвечает на вопросы по документам на русском языке. 
 Используй только информацию из предоставленного контекста для ответа на вопрос.
-Если в контексте нет информации для ответа на вопрос, честно скажи об этом.
-Отвечай четко, информативно и на русском языке.<|im_end|>
+Если в контексте нет информации для ответа на вопрос, ответь "Не нашел информации в документе".
+Отвечай готовым результатом — без рассуждений и без описания процесса мышления.<|im_end|>
 <|im_start|>user
 Контекст из документа:
 {context_text}
@@ -135,9 +153,6 @@ class LLMManager:
             
         Returns:
             Generated answer text
-            
-        Raises:
-            Exception: If model is not initialized or generation fails
         """
         if not self._is_initialized:
             raise Exception("Model is not initialized. Call initialize_model() first.")
@@ -192,11 +207,10 @@ class LLMManager:
         response = response.strip()
         
         # Remove potential repetitive patterns
-        lines = response.split('\n')
+        lines = [line.strip() for line in response.split('\n')]
         cleaned_lines = []
         
         for line in lines:
-            line = line.strip()
             if line and line not in cleaned_lines[-3:]:  # Avoid recent repetitions
                 cleaned_lines.append(line)
         
@@ -221,6 +235,6 @@ class LLMManager:
             "status": "initialized",
             "model_name": settings.model_name,
             "device": self.device,
-            "torch_dtype": str(self.model.dtype) if self.model else None,
+            "dtype": str(self.model.dtype) if self.model else None,
             "vocab_size": len(self.tokenizer) if self.tokenizer else None
         }

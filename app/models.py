@@ -97,3 +97,11 @@ class ErrorResponse(BaseModel):
     
     error: str
     detail: Optional[str] = None
+
+
+class HealthResponse(BaseModel):
+    """Response model for health check."""
+    status: str
+    timestamp: datetime
+    version: str
+    models_initialized: bool

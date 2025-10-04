@@ -1,12 +1,10 @@
 """
 File Handler module for managing file uploads and validation.
 """
-
 import uuid
 from pathlib import Path
 from typing import Optional
 from fastapi import UploadFile
-
 from app.config import settings
 from app.logging_config import get_logger, log_exception, log_performance
 from app.exceptions import (
@@ -34,7 +32,6 @@ class FileHandler:
         """Create upload directory if it doesn't exist."""
         try:
             self.upload_dir.mkdir(parents=True, exist_ok=True)
-            logger.info(f"Upload directory ready: {self.upload_dir}")
         except Exception as e:
             log_exception(logger, e, f"creating upload directory {self.upload_dir}")
             raise FileCorruptedError("upload_directory", f"Cannot create upload directory: {e}")
@@ -54,8 +51,6 @@ class FileHandler:
             InvalidFileFormatError: If file format is invalid
             FileTooLargeError: If file is too large
         """
-        logger.debug(f"Starting file validation: {file.filename if file else 'None'}")
-        
         # Check if file exists
         if not file:
             raise ValidationError("file", "None", "file is required")
@@ -65,7 +60,6 @@ class FileHandler:
             raise ValidationError("filename", "None", "filename is required")
         
         filename = file.filename
-        logger.debug(f"Validating file: {filename}")
         
         # Check file extension
         if not filename.lower().endswith('.docx'):
@@ -78,7 +72,6 @@ class FileHandler:
             'application/octet-stream'  # Some browsers send this for .docx
         ]
         
-        logger.debug(f"File MIME type: {content_type}")
         if content_type not in valid_mime_types:
             logger.warning(f"Invalid MIME type for {filename}: {content_type}")
             raise InvalidFileFormatError(filename, f"DOCX (got {content_type})")
@@ -92,15 +85,12 @@ class FileHandler:
             log_exception(logger, e, f"reading file size for {filename}")
             raise FileCorruptedError(filename, f"Cannot read file: {e}")
         
-        logger.debug(f"File size: {file_size} bytes")
-        
         if file_size > settings.max_file_size:
             raise FileTooLargeError(filename, file_size, settings.max_file_size)
         
         if file_size == 0:
             raise ValidationError("file_size", "0", "file cannot be empty")
         
-        logger.info(f"File validation passed: {filename} ({file_size} bytes)")
         return True
     
     def save_file(self, file: UploadFile, file_id: Optional[str] = None) -> tuple[str, Path]:
@@ -124,20 +114,15 @@ class FileHandler:
         start_time = datetime.utcnow()
         
         # Validate file first
-        logger.info(f"Starting file save process: {file.filename}")
         self.validate_file(file)
         
         # Generate unique file ID if not provided
         if file_id is None:
             file_id = str(uuid.uuid4())
         
-        logger.debug(f"Using file ID: {file_id}")
-        
         # Generate unique filename: {file_id}.docx
         filename = f"{file_id}.docx"
         file_path = self.upload_dir / filename
-        
-        logger.debug(f"Saving file to: {file_path}")
         
         # Save file to disk
         bytes_written = 0
@@ -167,11 +152,8 @@ class FileHandler:
                     f"File size mismatch: expected {bytes_written}, got {actual_size}"
                 )
             
-            # Log successful save
-            save_time = (datetime.utcnow() - start_time).total_seconds()
-            logger.info(f"File saved successfully: {file_path} ({bytes_written} bytes, {save_time:.3f}s)")
-            
             # Log performance metrics
+            save_time = (datetime.utcnow() - start_time).total_seconds()
             log_performance(
                 "file_save",
                 save_time,
@@ -190,7 +172,6 @@ class FileHandler:
             if file_path.exists():
                 try:
                     file_path.unlink()
-                    logger.debug(f"Cleaned up partial file: {file_path}")
                 except Exception as cleanup_error:
                     log_exception(logger, cleanup_error, f"cleaning up partial file {file_path}")
             
@@ -219,13 +200,10 @@ class FileHandler:
         Raises:
             FileNotFoundError: If file does not exist
         """
-        logger.debug(f"Getting file path for ID: {file_id}")
-        
         file_path = self.upload_dir / f"{file_id}.docx"
         
         if not file_path.exists():
             logger.warning(f"File not found on disk: {file_path}")
             raise FileNotFoundError(file_id)
         
-        logger.debug(f"File path found: {file_path}")
         return file_path

@@ -4,11 +4,9 @@ RAG Pipeline implementation for document question-answering system.
 This module integrates all components to provide a complete RAG (Retrieval-Augmented Generation)
 pipeline for processing documents and answering questions.
 """
-
 from pathlib import Path
-from typing import List, Optional, Tuple, Dict, Any
+from typing import List, Optional, Dict, Any
 from datetime import datetime
-
 from app.document_processor import DocumentProcessor, TextChunker
 from app.embedding_model import EmbeddingModel
 from app.vector_store import VectorStore
@@ -42,35 +40,20 @@ class RAGPipeline:
         Args:
             database_manager: Optional database manager instance. If None, creates new one.
         """
-        logger.info("Initializing RAG Pipeline components...")
-        
         try:
             # Initialize components
-            logger.debug("Creating DocumentProcessor...")
             self.document_processor = DocumentProcessor()
-            
-            logger.debug(f"Creating TextChunker (chunk_size={settings.chunk_size}, overlap={settings.chunk_overlap})...")
             self.text_chunker = TextChunker(
                 chunk_size=settings.chunk_size,
                 chunk_overlap=settings.chunk_overlap
             )
-            
-            logger.debug("Creating EmbeddingModel...")
             self.embedding_model = EmbeddingModel()
-            
-            logger.debug("Creating VectorStore...")
             self.vector_store = VectorStore()
-            
-            logger.debug("Creating LLMManager...")
             self.llm_manager = LLMManager()
-            
-            logger.debug("Setting up DatabaseManager...")
             self.db_manager = database_manager or DatabaseManager()
             
             # Track initialization status
             self._models_initialized = False
-            
-            logger.info("RAG Pipeline initialized with all components successfully")
             
         except Exception as e:
             log_exception(logger, e, "initializing RAG Pipeline components")
@@ -89,26 +72,19 @@ class RAGPipeline:
         start_time = datetime.utcnow()
         
         try:
-            logger.info("Initializing RAG Pipeline models...")
-            
             # Initialize embedding model
-            logger.info(f"Loading embedding model: {settings.embedding_model}")
             embedding_start = datetime.utcnow()
             self.embedding_model.initialize_model()
             embedding_time = (datetime.utcnow() - embedding_start).total_seconds()
-            logger.info(f"Embedding model loaded successfully ({embedding_time:.3f}s)")
             
             # Initialize LLM
-            logger.info(f"Loading LLM model: {settings.model_name}")
             llm_start = datetime.utcnow()
             self.llm_manager.initialize_model()
             llm_time = (datetime.utcnow() - llm_start).total_seconds()
-            logger.info(f"LLM model loaded successfully ({llm_time:.3f}s)")
             
             self._models_initialized = True
             
             total_time = (datetime.utcnow() - start_time).total_seconds()
-            logger.info(f"All RAG Pipeline models initialized successfully ({total_time:.3f}s)")
             
             # Log performance metrics
             log_performance(
@@ -148,10 +124,7 @@ class RAGPipeline:
         start_time = datetime.utcnow()
         
         try:
-            logger.info(f"Starting document indexing: file_id={file_id}, file_path={file_path}")
-            
             # Step 1: Extract text from DOCX file
-            logger.info(f"Step 1: Extracting text from {file_path}")
             extraction_start = datetime.utcnow()
             
             try:
@@ -164,10 +137,7 @@ class RAGPipeline:
             if not text.strip():
                 raise TextExtractionError(str(file_path), "No text content found in document")
             
-            logger.info(f"Text extraction completed: {len(text)} characters ({extraction_time:.3f}s)")
-            
             # Step 2: Split text into chunks
-            logger.info(f"Step 2: Chunking text (chunk_size={settings.chunk_size}, overlap={settings.chunk_overlap})")
             chunking_start = datetime.utcnow()
             
             try:

@@ -108,16 +108,6 @@ class ModelError(DocumentQAException):
     pass
 
 
-class ModelLoadingError(ModelError):
-    """Raised when ML model fails to load."""
-    
-    def __init__(self, model_name: str, error_details: str):
-        message = f"Failed to load model '{model_name}'"
-        details = error_details
-        super().__init__(message, details)
-        logger.error(f"Model loading failed: {model_name} - {error_details}")
-
-
 class ModelNotInitializedError(ModelError):
     """Raised when trying to use uninitialized model."""
     
@@ -150,35 +140,6 @@ class LLMGenerationError(ModelError):
 class VectorStoreError(DocumentQAException):
     """Base class for vector store-related errors."""
     pass
-
-
-class IndexNotFoundError(VectorStoreError):
-    """Raised when FAISS index is not found."""
-    
-    def __init__(self, file_id: str):
-        message = f"Vector index for file '{file_id}' not found"
-        super().__init__(message)
-        logger.warning(f"Vector index not found: {file_id}")
-
-
-class IndexCreationError(VectorStoreError):
-    """Raised when FAISS index creation fails."""
-    
-    def __init__(self, file_id: str, error_details: str):
-        message = f"Failed to create vector index for file '{file_id}'"
-        details = error_details
-        super().__init__(message, details)
-        logger.error(f"Index creation failed: {file_id} - {error_details}")
-
-
-class VectorSearchError(VectorStoreError):
-    """Raised when vector search fails."""
-    
-    def __init__(self, file_id: str, query_length: int, error_details: str):
-        message = f"Vector search failed for file '{file_id}'"
-        details = f"Query length: {query_length}, Error: {error_details}"
-        super().__init__(message, details)
-        logger.error(f"Vector search failed: {file_id}, query length {query_length} - {error_details}")
 
 
 class DocumentProcessingError(DocumentQAException):
@@ -216,26 +177,6 @@ class RAGPipelineError(DocumentQAException):
         logger.error(f"RAG pipeline error: {operation} - {error_details}")
 
 
-class ConfigurationError(DocumentQAException):
-    """Raised when configuration is invalid or missing."""
-    
-    def __init__(self, config_key: str, error_details: str):
-        message = f"Configuration error for '{config_key}'"
-        details = error_details
-        super().__init__(message, details)
-        logger.error(f"Configuration error: {config_key} - {error_details}")
-
-
-class SystemResourceError(DocumentQAException):
-    """Raised when system resources are insufficient."""
-    
-    def __init__(self, resource_type: str, required: str, available: str):
-        message = f"Insufficient {resource_type}"
-        details = f"Required: {required}, Available: {available}"
-        super().__init__(message, details)
-        logger.error(f"Insufficient {resource_type}: required {required}, available {available}")
-
-
 class ValidationError(DocumentQAException):
     """Raised when input validation fails."""
     
@@ -244,3 +185,22 @@ class ValidationError(DocumentQAException):
         details = f"Value: '{value}', Rule: {validation_rule}"
         super().__init__(message, details)
         logger.warning(f"Validation error: {field_name} = '{value}' (rule: {validation_rule})")
+
+
+class IndexNotFoundError(VectorStoreError):
+    """Raised when vector index is not found for a file."""
+    
+    def __init__(self, file_id: str):
+        message = f"Vector index not found for file '{file_id}'"
+        super().__init__(message)
+        logger.error(f"Vector index not found: {file_id}")
+
+
+class SystemResourceError(DocumentQAException):
+    """Raised when system resource operations fail."""
+    
+    def __init__(self, resource_type: str, resource_name: str, error_details: str):
+        message = f"System resource error: {resource_type} '{resource_name}'"
+        details = error_details
+        super().__init__(message, details)
+        logger.error(f"System resource error: {resource_type} {resource_name} - {error_details}")

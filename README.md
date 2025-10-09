@@ -1,13 +1,13 @@
 # Document QA System
 
-Система для ответов на вопросы по документам на основе RAG (Retrieval-Augmented Generation) архитектуры. Позволяет загружать DOCX файлы и задавать вопросы по их содержимому с использованием локальной LLM модели Qwen/Qwen2.5-7B-Instruct-AWQ.
+Система для ответов на вопросы по документам на основе RAG (Retrieval-Augmented Generation) архитектуры. Позволяет загружать DOCX файлы и задавать вопросы по их содержимому с использованием локальной LLM модели.
 
 ## Особенности
 
 - 🚀 **REST API** на базе FastAPI с автоматической документацией
 - 📄 **Поддержка DOCX** файлов с извлечением текста из параграфов и таблиц
 - 🔍 **Векторный поиск** с использованием FAISS для быстрого семантического поиска
-- 🤖 **Локальная LLM** модель Qwen/Qwen2.5-7B-Instruct-AWQ через Transformers
+- 🤖 **Локальная LLM** Qwen/Qwen3-0.6B через Transformers
 - ✂️ **Умное разбиение текста** с использованием LangChain RecursiveCharacterTextSplitter
 - 🗄️ **SQLite база данных** для хранения метаданных файлов и вопросов
 - ⚡ **Асинхронная обработка** документов и вопросов
@@ -19,7 +19,7 @@
 ## Ключевые технологии
 
 ### Управление зависимостями
-- **uv** - Сверхбыстрый менеджер пакетов Python (10-100x быстрее pip)
+- **uv** - Сверхбыстрый менеджер пакетов Python
 - **pyproject.toml** - Современный стандарт конфигурации Python проектов
 - **uv.lock** - Детерминистические сборки с заблокированными версиями
 
@@ -30,7 +30,7 @@
 
 ### Машинное обучение
 - **Transformers** - Прямая работа с моделями Hugging Face
-- **Qwen/Qwen2.5-7B-Instruct-AWQ** - Квантизованная LLM модель для эффективного inference
+- **Qwen/Qwen3-0.6B** - Квантизованная LLM модель для эффективного inference
 - **FAISS** - Быстрый векторный поиск с поддержкой GPU
 
 ### Инфраструктура
@@ -84,37 +84,18 @@
 
 ```bash
 git clone <repository-url>
-cd document-qa-system
 ```
 
-### 1.1. Установка uv (если не установлен)
+### 1.1. Установка docker (если не установлен)
+
+### 2. Запуск через Docker Compose
 
 ```bash
-# Linux/macOS
-curl -LsSf https://astral.sh/uv/install.sh | sh
+# Сборка образа
+docker-compose up
 
-# Windows (PowerShell)
-powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
-
-# Или через pip
-pip install uv
-```
-
-### 2. Настройка окружения
-
-Скопируйте файл с примером переменных окружения:
-
-```bash
-cp .env.example .env
-```
-
-При необходимости отредактируйте `.env` файл для изменения настроек.
-
-### 3. Запуск через Docker Compose
-
-```bash
-# Сборка образа с uv (первый запуск)
-docker-compose build
+# Сборка образа с uv (Linux)
+sudo docker-compose up
 
 # Запуск в фоновом режиме
 docker-compose up -d
@@ -126,7 +107,7 @@ docker-compose logs -f
 docker-compose down
 ```
 
-### 4. Проверка работоспособности
+### 3. Проверка работоспособности
 
 ```bash
 # Проверка health check
@@ -350,7 +331,7 @@ done
 | `FAISS_INDEX_DIR` | Директория FAISS индексов | `data/faiss` |
 | `LOG_LEVEL` | Уровень логирования | `INFO` |
 
-### Настройка GPU
+### Настройка GPU(опционально)
 
 Для использования GPU убедитесь, что установлен NVIDIA Docker Runtime:
 
@@ -379,6 +360,8 @@ document-qa-system/
 │   ├── vector_store.py           # FAISS векторное хранилище
 │   ├── llm_manager.py            # Управление LLM моделью
 │   ├── rag_pipeline.py           # RAG пайплайн
+│   ├── enhanced_rag_pipeline.py  # RAG пайплайн с использованием ключевых слов
+│   ├── keyword_enhancer.py       # ключевые слова
 │   ├── startup.py                # Инициализация системы
 │   ├── logging_config.py         # Настройка логирования
 │   └── exceptions.py             # Пользовательские исключения
@@ -387,12 +370,10 @@ document-qa-system/
 │   ├── faiss/                    # FAISS индексы
 │   └── db/                       # SQLite база данных
 ├── logs/                         # Логи приложения
-├── tests/                        # Тесты
 ├── docker-compose.yml            # Docker Compose конфигурация
 ├── Dockerfile                    # Docker образ
 ├── pyproject.toml                # Python зависимости и конфигурация проекта
 ├── uv.lock                       # Заблокированные версии зависимостей
-├── .env.example                  # Пример переменных окружения
 └── README.md                     # Документация
 ```
 
@@ -548,165 +529,3 @@ rm -f data/db/app.db-*
 # Перезапустите систему
 docker-compose up
 ```
-
-### Диагностика
-
-#### Проверка состояния системы
-
-```bash
-# Health check
-curl http://localhost:8000/health
-
-# Проверка API документации
-curl http://localhost:8000/docs
-
-# Проверка OpenAPI схемы
-curl http://localhost:8000/openapi.json
-```
-
-#### Тестирование компонентов
-
-```bash
-# Тест загрузки файла
-curl -X POST "http://localhost:8000/upload" \
-  -F "file=@test.docx" \
-  -v
-
-# Тест с некорректным файлом
-curl -X POST "http://localhost:8000/upload" \
-  -F "file=@test.txt" \
-  -v
-```
-
-#### Анализ логов
-
-```bash
-# Поиск ошибок в логах
-docker-compose logs api | grep -i error
-
-# Поиск предупреждений
-docker-compose logs api | grep -i warning
-
-# Фильтрация по времени (последние 10 минут)
-docker-compose logs --since 10m api
-```
-
-### Оптимизация производительности
-
-### Улучшения в v1.1.0
-
-| Компонент | Старая версия | Новая версия | Улучшение |
-|-----------|---------------|--------------|-----------|
-| Установка зависимостей | pip (5-10 мин) | uv (30-60 сек) | **10-20x быстрее** |
-| Разбиение текста | Кастомный алгоритм | LangChain RecursiveCharacterTextSplitter | **Лучшее качество** |
-| Размер Docker образа | ~8GB | ~6GB | **25% меньше** |
-| Время сборки образа | 15-20 мин | 5-8 мин | **3x быстрее** |
-
-#### Настройка параметров
-
-```env
-# Для быстрой обработки (меньше точности)
-CHUNK_SIZE=300
-TOP_K=2
-
-# Для высокой точности (медленнее)
-CHUNK_SIZE=700
-TOP_K=5
-CHUNK_OVERLAP=100
-```
-
-#### Мониторинг ресурсов
-
-```bash
-# Мониторинг Docker контейнера
-docker stats --format "table {{.Container}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.NetIO}}\t{{.BlockIO}}"
-
-# Мониторинг GPU
-watch -n 1 nvidia-smi
-
-# Мониторинг дискового пространства
-watch -n 5 'df -h | grep -E "(data|tmp)"'
-```
-
-## Разработка
-
-### Локальная разработка
-
-```bash
-# Установка зависимостей с помощью uv
-uv sync
-
-# Запуск в режиме разработки
-uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-
-# Альтернативно: активация виртуального окружения
-source .venv/bin/activate  # Linux/Mac
-# или
-.venv\Scripts\activate     # Windows
-
-# Затем запуск
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-### Тестирование
-
-```bash
-# Запуск тестов с uv
-uv run pytest tests/ -v
-
-# Тестирование API
-uv run python test_api.py
-
-# Тестирование startup
-uv run python test_startup.py
-
-# Запуск тестов в активированном окружении
-source .venv/bin/activate
-python -m pytest tests/ -v
-```
-
-### Добавление новых функций
-
-1. Создайте новый модуль в директории `app/`
-2. Добавьте соответствующие тесты в `tests/`
-3. Обновите документацию в README.md
-4. Добавьте новые зависимости в `pyproject.toml`:
-   ```bash
-   # Добавление новой зависимости
-   uv add package-name
-   
-   # Добавление dev зависимости
-   uv add --dev package-name
-   
-   # Обновление зависимостей
-   uv sync
-   ```
-
-## Лицензия
-
-[Укажите лицензию проекта]
-
-## Поддержка
-
-Для получения поддержки:
-
-1. Проверьте раздел [Troubleshooting](#troubleshooting)
-2. Изучите логи системы
-3. Создайте issue в репозитории с подробным описанием проблемы
-
-## Changelog
-
-### v1.1.0
-- **Переход на uv** - Ускорение установки зависимостей в 10-100 раз
-- **LangChain text splitting** - Улучшенное разбиение текста с учетом структуры документа
-- **Оптимизированный Dockerfile** - Использование uv для быстрой сборки образов
-- **Удаление неиспользуемых зависимостей** - Уменьшение размера образа и времени установки
-- **Улучшенная документация** - Обновленные инструкции для новых инструментов
-
-### v1.0.0
-- Первый релиз системы
-- Поддержка DOCX файлов
-- RAG пайплайн с FAISS и Qwen модель
-- REST API с асинхронной обработкой
-- Docker контейнеризация
-- Подробное логирование и мониторинг
